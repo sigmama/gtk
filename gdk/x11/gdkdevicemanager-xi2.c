@@ -634,15 +634,57 @@ ensure_logical_touch_device (gpointer key,
   g_free (name);
 }
 
+static gboolean
+seat_has_other_touchscreen (GdkX11DeviceManagerXI2 *device_manager,
+                            GdkSeat                *seat,
+                            GdkDevice              *removed)
+{
+  GList *l;
+
+  for (l = device_manager->devices; l; l = l->next)
+    {
+      GdkDevice *device = l->data;
+
+      if (device == removed)
+        continue;
+      if (gdk_x11_device_xi2_get_device_type ((GdkX11DeviceXI2 *) device) != GDK_X11_DEVICE_TYPE_PHYSICAL)
+        continue;
+      if (gdk_device_get_source (device) != GDK_SOURCE_TOUCHSCREEN)
+        continue;
+      if (gdk_device_get_seat (device) == seat)
+        return TRUE;
+    }
+
+  return FALSE;
+}
+
 static void
 remove_logical_touch_device (GdkX11DeviceManagerXI2 *device_manager,
                              GdkDevice              *associated)
 {
   GdkSeat *seat;
   GdkDevice *logical_touch;
+  GdkX11DeviceType type;
 
   seat = gdk_device_get_seat (associated);
   if (!seat)
+    return;
+
+  /* The logical touch device belongs to the seat's touchscreens: keep it
+   * when another kind of device goes away (a mouse or keyboard unplug),
+   * and while another touchscreen remains on the seat. It is only
+   * re-created when a touchscreen is added, so dropping it on any other
+   * removal left touch events without a device.
+   */
+  type = gdk_x11_device_xi2_get_device_type ((GdkX11DeviceXI2 *) associated);
+  if (type == GDK_X11_DEVICE_TYPE_PHYSICAL)
+    {
+      if (gdk_device_get_source (associated) != GDK_SOURCE_TOUCHSCREEN)
+        return;
+      if (seat_has_other_touchscreen (device_manager, seat, associated))
+        return;
+    }
+  else if (type != GDK_X11_DEVICE_TYPE_LOGICAL)
     return;
 
   logical_touch = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
@@ -1846,7 +1888,12 @@ gdk_x11_device_manager_xi2_translate_event (GdkEventTranslator *translator,
           {
             /* Touch drag&drop */
             GdkSeat *seat = gdk_device_get_seat (device);
-            device = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
+            GdkDevice *logical_touch = NULL;
+
+            if (seat)
+              logical_touch = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
+            if (logical_touch)
+              device = logical_touch;
           }
 #endif
 
@@ -1896,7 +1943,12 @@ gdk_x11_device_manager_xi2_translate_event (GdkEventTranslator *translator,
         if (G_LIKELY (gdk_device_get_source (source_device) == GDK_SOURCE_TOUCHSCREEN))
           {
             GdkSeat *seat = gdk_device_get_seat (device);
-            device = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
+            GdkDevice *logical_touch = NULL;
+
+            if (seat)
+              logical_touch = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
+            if (logical_touch)
+              device = logical_touch;
           }
 
         state = _gdk_x11_device_xi2_translate_state (&xev->mods, &xev->buttons, &xev->group);
@@ -1952,7 +2004,12 @@ gdk_x11_device_manager_xi2_translate_event (GdkEventTranslator *translator,
         if (G_LIKELY (gdk_device_get_source (source_device) == GDK_SOURCE_TOUCHSCREEN))
           {
             GdkSeat *seat = gdk_device_get_seat (device);
-            device = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
+            GdkDevice *logical_touch = NULL;
+
+            if (seat)
+              logical_touch = gdk_x11_seat_xi2_get_logical_touch (GDK_X11_SEAT_XI2 (seat));
+            if (logical_touch)
+              device = logical_touch;
           }
 
         state = _gdk_x11_device_xi2_translate_state (&xev->mods, &xev->buttons, &xev->group);
